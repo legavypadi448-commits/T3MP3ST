@@ -15,19 +15,37 @@ describe('PR #153 review blockers', () => {
     expect(browserRequestInScope('target.example', 'file:///etc/passwd')).toBe(false);
   });
 
-  it('requires a canonical approved root and rejects traversal and symlink escape', () => {
+  it('requires a canonical approved root and rejects traversal', () => {
+    const base = mkdtempSync(join(tmpdir(), 't3mp3st-scope-'));
+    const root = join(base, 'root');
+    mkdirSync(root);
+    writeFileSync(join(root, 'inside.bin'), 'safe');
+    writeFileSync(join(base, 'outside.bin'), 'outside');
+
+    expect(approvedLocalPath('scan', join(root, 'inside.bin')).ok).toBe(false);
+    process.env.T3MP3ST_SOURCE_ROOT = root;
+    expect(approvedLocalPath('scan', 'inside.bin')).toMatchObject({ ok: true });
+    expect(approvedLocalPath('scan', '../outside.bin')).toMatchObject({ ok: false });
+  });
+
+  it('rejects symlink escape from the approved root', (ctx) => {
     const base = mkdtempSync(join(tmpdir(), 't3mp3st-scope-'));
     const root = join(base, 'root');
     const outside = join(base, 'outside.bin');
     mkdirSync(root);
     writeFileSync(join(root, 'inside.bin'), 'safe');
     writeFileSync(outside, 'outside');
-    symlinkSync(outside, join(root, 'escape.bin'));
+    try {
+      symlinkSync(outside, join(root, 'escape.bin'));
+    } catch (error) {
+      // Windows without SeCreateSymbolicLinkPrivilege / Developer Mode: the
+      // fixture cannot be built at all — skip instead of failing the suite.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES') return ctx.skip();
+      throw error;
+    }
 
-    expect(approvedLocalPath('scan', join(root, 'inside.bin')).ok).toBe(false);
     process.env.T3MP3ST_SOURCE_ROOT = root;
-    expect(approvedLocalPath('scan', 'inside.bin')).toMatchObject({ ok: true });
-    expect(approvedLocalPath('scan', '../outside.bin')).toMatchObject({ ok: false });
     expect(approvedLocalPath('scan', 'escape.bin')).toMatchObject({ ok: false });
   });
 });

@@ -1035,7 +1035,17 @@ class ConfigManager {
         // (Claude Code / Codex / Hermes / OpenCode / Oh My Pi), each using its own login — no API key or base
         // URL. The chosen agent id travels in `model`, optionally with the selected
         // underlying model after "::" (for example "claude::opus").
-        actualModel = model || 'claude';
+        // Honor a pinned defaultModel only in local-agent form ("<agent>" or
+        // "<agent>::<underlying>", e.g. "opencode::opencode/deepseek-v4.1-flash-free"):
+        // the root defaultModel otherwise names an API-provider model ('auto',
+        // 'anthropic/claude-opus-4.8', …), which is not a CLI agent id. Anything
+        // else preserves the established 'claude' default.
+        {
+          const pinned = this.config.get('defaultModel');
+          const pinnedAgent = typeof pinned === 'string' ? pinned.split('::')[0] : '';
+          const knownAgents = new Set((AVAILABLE_MODELS['local-agent'] ?? []).map(m => m.id));
+          actualModel = model || (knownAgents.has(pinnedAgent) ? pinned : undefined) || 'claude';
+        }
         break;
       case 'mock':
         actualModel = 'mock-model';

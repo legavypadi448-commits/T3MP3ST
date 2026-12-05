@@ -34,6 +34,24 @@ describe('getLLMConfig — local-agent case (keyless mission path is self-contai
     expect(() => config.getLLMConfig('local-agent')).not.toThrow();
     expect(config.getLLMConfig('local-agent').model).toBe('claude');
   });
+
+  it('honors a pinned defaultModel only in local-agent form, not an API-provider model', () => {
+    const original = config.get('defaultModel');
+    try {
+      // Agent form (bare id or agent::underlying) is a deliberate keyless pin.
+      config.set('defaultModel', 'opencode::opencode/deepseek-v4.1-flash-free');
+      expect(config.getLLMConfig('local-agent').model).toBe('opencode::opencode/deepseek-v4.1-flash-free');
+      // An explicit model still outranks the pin.
+      expect(config.getLLMConfig('local-agent', 'codex').model).toBe('codex');
+      // API-provider models / router sentinels are not agent ids → claude default.
+      for (const apiModel of ['auto', 'anthropic/claude-opus-4.8']) {
+        config.set('defaultModel', apiModel);
+        expect(config.getLLMConfig('local-agent').model).toBe('claude');
+      }
+    } finally {
+      config.set('defaultModel', original);
+    }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

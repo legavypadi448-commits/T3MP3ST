@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // mobile-static-bench.mjs — the Mobile loadout's static-analysis detector + benchmark.
 //
 // Ships a REAL built-in ruleset (Android manifest misconfigurations + hardcoded-secret / cleartext

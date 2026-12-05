@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // cloud-misconfig-bench.mjs — the Cloud loadout's IaC-misconfig detection benchmark.
 //
 // Scores an IaC scanner (checkov) against a committed corpus of Terraform fixtures with KNOWN

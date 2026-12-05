@@ -322,7 +322,10 @@ case "$*" in
 esac
 `;
 
-describe('localAgentChat — stale Claude session fallback (Tier 2)', () => {
+// POSIX-only like the describes above: the fixtures are /bin/sh scripts under
+// ~/.local/bin, which resolveBin deliberately never scans on win32 (unresolved
+// Windows shims fail closed) — without this gate every case dies at spawn ENOENT.
+describe.runIf(process.platform !== 'win32')('localAgentChat — stale Claude session fallback (Tier 2)', () => {
   it('retries WITHOUT --resume when the resumed session is stale, and succeeds', async () => {
     const home = scratch();
     putExe(join(home, '.local', 'bin'), 'claude', FAKE_CLI_RESUME_STALE);

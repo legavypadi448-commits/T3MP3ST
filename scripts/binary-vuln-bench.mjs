@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // binary-vuln-bench.mjs — the Binary/RE loadout's decompiled-output vulnerability detector + benchmark.
 //
 // Ships a built-in ruleset for dangerous patterns in DECOMPILED / disassembled output (the pseudocode

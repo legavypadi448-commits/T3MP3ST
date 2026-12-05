@@ -138,8 +138,12 @@ export class EvidenceVault extends EventEmitter<EvidenceVaultEvents> {
 
   /**
    * Add a finding — deduplicated by (normalized title, target). A duplicate is
-   * merged into the stored copy (extra evidence appended, gate state kept at the
-   * strongest of the two) and the existing record is returned.
+   * merged into the stored copy: evidence is unioned, the honesty gate is RE-RUN
+   * against the merged evidence, and severity is re-derived from it — a finding
+   * whose provenance cap was lifted by a tool-backed duplicate must report the
+   * evidence-backed severity, not the capped one it first arrived with (a
+   * verified critical must never read as LOW in the report). The existing
+   * record is returned.
    */
   addFinding(finding: Finding): Finding {
     if (!finding.id) {
@@ -150,15 +154,64 @@ export class EvidenceVault extends EventEmitter<EvidenceVaultEvents> {
     if (this.findings.size > 0) {
       for (const existing of this.findings.values()) {
         if (this.dedupKeyOf(existing) === key) {
+          // Each copy's OWN gate, from its own evidence — computed before the
+          // union so a tool-backed duplicate is recognized as such (recomputed,
+          // not trusted: a forged stamp on an incoming copy cannot launder a
+          // gate result through the merge).
+          const ownExisting = gateLiveFinding(existing);
+          const ownStored = gateLiveFinding(stored);
+
           for (const ev of stored.evidence) {
             if (!existing.evidence.some(e => e.type === ev.type && e.content === ev.content)) {
               existing.evidence.push(cloneEvidence(ev));
             }
           }
-          if (!existing.verifyGate?.passed && stored.verifyGate?.passed) {
-            existing.verifyGate = stored.verifyGate;
-            existing.verifiedAt = stored.verifiedAt;
+
+          // Re-run the gate on the MERGED evidence — provenance can only
+          // strengthen here (evidence only accumulates), so fail→pass is the
+          // only transition this can produce.
+          const gate = gateLiveFinding(existing);
+          const wasPassed = existing.verifyGate?.passed === true;
+          existing.verifyGate = { passed: gate.passed, provenance: gate.provenance, reasons: gate.reasons, checkedAt: gate.checkedAt };
+
+          const claimOf = (f: Finding): Severity => f.assertedSeverity ?? f.severity;
+
+          if (gate.passed) {
+            // Verified: severity = the strongest EVIDENCE-BACKED rating. A claim
+            // counts only if its own copy passed the gate — a model-only
+            // duplicate cannot inflate a verified finding past what its evidence
+            // backs — floored by the stored severity so a merge never
+            // downgrades what is already recorded.
+            const backed: Severity[] = [];
+            if (ownExisting.passed) backed.push(claimOf(existing));
+            if (ownStored.passed) backed.push(claimOf(stored));
+            existing.severity = [existing.severity, ...backed].reduce(
+              (a, b) => (SEVERITY_SCORES[b] > SEVERITY_SCORES[a] ? b : a)
+            );
+            existing.verifiedAt = existing.verifiedAt ?? stored.verifiedAt ?? Date.now();
+            // The cap is gone — drop a stale assertion that no longer differs
+            // from (or no longer exceeds) the reported severity.
+            if (existing.assertedSeverity && SEVERITY_SCORES[existing.severity] >= SEVERITY_SCORES[existing.assertedSeverity]) {
+              delete existing.assertedSeverity;
+            }
+            if (!wasPassed) this.emit('finding:verified', cloneFinding(existing));
+          } else {
+            // Unverified: re-apply the provenance cap exactly as recordFinding
+            // would for a single finding carrying this evidence and this claim.
+            delete existing.verifiedAt;
+            const claim = [claimOf(existing), claimOf(stored)].reduce(
+              (a, b) => (SEVERITY_SCORES[b] > SEVERITY_SCORES[a] ? b : a)
+            );
+            const cap: Severity = gate.provenance === 'none' ? 'low' : 'medium';
+            if (SEVERITY_SCORES[claim] > SEVERITY_SCORES[cap]) {
+              existing.assertedSeverity = claim;
+              existing.severity = cap;
+            } else {
+              existing.severity = claim;
+              delete existing.assertedSeverity;
+            }
           }
+
           this.emit('finding:updated', cloneFinding(existing));
           return cloneFinding(existing);
         }

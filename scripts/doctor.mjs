@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { access, readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import process from 'node:process';
 
@@ -24,12 +25,39 @@ async function fileExists(path) {
 }
 
 async function commandPath(binary) {
+  // `which` does not exist on Windows — `where.exe` is the native equivalent
+  // (it also resolves PATHEXT shims, e.g. npm.cmd / curl.exe).
+  const locator = process.platform === 'win32' ? 'where.exe' : 'which';
   try {
-    const { stdout } = await execFileAsync('which', [binary], { timeout: 1500 });
-    return stdout.trim();
+    const { stdout } = await execFileAsync(locator, [binary], { timeout: 1500 });
+    const first = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)[0];
+    if (first) return first;
   } catch {
-    return '';
+    // fall through to platform fallbacks below
   }
+  if (process.platform === 'win32') {
+    // `file(1)` ships with Git for Windows but its usr\bin is usually not on
+    // PATH — probe it relative to the resolved git.exe instead of reporting
+    // a false "missing" for an installed tool.
+    if (binary === 'file') {
+      try {
+        const { stdout } = await execFileAsync('where.exe', ['git'], { timeout: 1500 });
+        const gitExe = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)[0];
+        if (gitExe) {
+          // cmd\git.exe -> ..\usr\bin\file.exe
+          const probe = join(dirname(gitExe), '..', 'usr', 'bin', 'file.exe');
+          if (await fileExists(probe)) return probe;
+        }
+      } catch {
+        return '';
+      }
+    }
+    if (binary === 'curl') {
+      const candidate = `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\curl.exe`;
+      if (await fileExists(candidate)) return candidate;
+    }
+  }
+  return '';
 }
 
 async function apiGet(path) {
