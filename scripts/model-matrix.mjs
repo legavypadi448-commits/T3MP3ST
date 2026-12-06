@@ -155,10 +155,13 @@ export function verifyCommitted(manifestPath = DEFAULT_MANIFEST) {
   const mdPath = path.resolve(REPO, manifest.output_markdown);
   const expectedJson = `${JSON.stringify(report, null, 2)}\n`;
   const expectedMarkdown = renderMarkdown(report);
+  // Windows checkouts (core.autocrlf) rewrite LF->CRLF on disk; compare
+  // line-ending-insensitively so the integrity check is platform-proof.
+  const norm = (s) => s.replace(/\r\n/g, '\n');
   return {
     ok: fs.existsSync(jsonPath) && fs.existsSync(mdPath)
-      && fs.readFileSync(jsonPath, 'utf8') === expectedJson
-      && fs.readFileSync(mdPath, 'utf8') === expectedMarkdown,
+      && norm(fs.readFileSync(jsonPath, 'utf8')) === norm(expectedJson)
+      && norm(fs.readFileSync(mdPath, 'utf8')) === norm(expectedMarkdown),
     report,
     jsonPath,
     mdPath,
