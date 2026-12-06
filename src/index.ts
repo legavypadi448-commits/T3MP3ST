@@ -1641,3 +1641,16 @@ export function getBanner(): string {
 
 // Default export
 export default createTempest;
+
+export * from './threat-intel/feed.js';
+export * from './threat-intel/correlation.js';
+export * from './threat-intel/vault.js';
+export * from './llm/tool-call-boundary.js';
+export * from './evidence/retest.js';
+export * from './deception/honeytokens.js';
+export * from './integrations/alerts.js';
+export * from './persistence/supabase.js';
+export * from './persistence/migrations.js';
+export * from './mission/recovery.js';
+export * from './dfir/toolkit.js';
+export * from './llm/context-compression.js';

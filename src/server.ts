@@ -22,6 +22,7 @@ import { initProxyFromConfig, configureProxy, getProxyStatus, checkIp, invalidat
 import { redactString, redactLedgerText, redactSecrets } from './redact.js';
 import { LLMBackbone } from './llm/index.js';
 import { TempestCommand } from './index.js';
+import { resolveMissionLaunchConfig, resolveMissionStatus } from './mission/http-lifecycle.js';
 import { OpGeneral } from './general/index.js';
 import type { Directive } from './general/index.js';
 import { detectLocalAgents, pingLocalAgent, runLocalAgent, syncLocalAgentSelection } from './agent/local-agents.js';
@@ -6406,9 +6407,12 @@ app.post('/api/mission/start', async (req: Request, res: Response): Promise<void
   // SECURITY NOTE: apiKey is read from the request body (Authorization header is
   // preferred). Kept body-accepted for the same-origin UI; only reachable from
   // the local operator (loopback bind + origin guard). Header move is out of scope.
-  const missionLLMConfig = baseUrl === undefined
-    ? resolveGeneralLLMConfig(provider, model, apiKey)
-    : resolveGeneralLLMConfig(provider, model, apiKey, baseUrl);
+  const launchConfig = resolveMissionLaunchConfig({ provider, model, apiKey, baseUrl }, resolveGeneralLLMConfig);
+  if (!launchConfig.ok) {
+    res.status(400).json({ error: launchConfig.error });
+    return;
+  }
+  const missionLLMConfig = launchConfig.config;
   const effectiveKey = missionLLMConfig.apiKey;
   if (providerNeedsApiKey(missionLLMConfig.provider) && !effectiveKey) {
     res.status(400).json({ error: 'API key required — pass apiKey, configure one on the server, or connect a supported local agent' });
@@ -6536,6 +6540,7 @@ app.post('/api/mission/start', async (req: Request, res: Response): Promise<void
     res.json({
       success: true,
       missionName: name,
+      missionId: cmd.mission.getActiveMission()?.id,
       operators: spawnedOps,
       targets: cmd.targetEnv.getAllTargets().map(t => ({ id: t.id, address: t.address, type: t.type })),
       status: cmd.getStatus(),
@@ -6660,7 +6665,7 @@ app.post('/api/mission/resume', (_req: Request, res: Response) => {
 /**
  * GET /api/mission/status — Get full mission status
  */
-app.get('/api/mission/status', (_req: Request, res: Response) => {
+app.get('/api/mission/status', (req: Request, res: Response) => {
   const cmd = getTempestCommand();
   if (!cmd) {
     res.json({ active: false, progress: [], tasks: [] });
@@ -6668,7 +6673,9 @@ app.get('/api/mission/status', (_req: Request, res: Response) => {
   }
 
   const status = cmd.getStatus();
-  const mission = cmd.mission.getActiveMission();
+  // A completed mission is no longer active. Resolve the caller's run explicitly so
+  // terminal status cannot be confused with another mission or an external stop.
+  const mission = resolveMissionStatus(cmd.mission, req.query.missionId);
   const findings = cmd.vault.getAllFindings();
   const allOperators = cmd.cell.getAllOperators().map(op => op.getSummary());
 
@@ -7687,6 +7694,26 @@ import {
   scaffoldAttackGraph, validateAttackGraph, attackGraphReconPrompt, familyPhases,
   ATTACK_GRAPH_SCHEMA, type AttackGraph,
 } from './recon/attack-graph.js';
+import { handleCorrelationApi } from './threat-intel/correlation.js';
+import { CveVaultService } from './threat-intel/vault.js';
+
+const cveVaultService = new CveVaultService();
+
+/**
+ * POST /api/recon/correlate-cves — correlate observed technology names with an
+ * already-ingested KEV snapshot and optional EPSS snapshot. This endpoint does
+ * not fetch remote data and returns candidates, never verified findings.
+ */
+app.post('/api/recon/correlate-cves', (req: Request, res: Response): void => {
+  const result = handleCorrelationApi(req.body);
+  res.status(result.status).json(result.body);
+});
+
+/** POST /api/cve-vault/search — refresh audited feeds server-side and return unverified candidates. */
+app.post('/api/cve-vault/search', async (req: Request, res: Response): Promise<void> => {
+  const result = await cveVaultService.search(req.body);
+  res.status(result.status).json(result.body);
+});
 
 /**
  * POST /api/attack-graph — get an attack graph for a target.
